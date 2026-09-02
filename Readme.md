@@ -237,12 +237,29 @@ Velodyne, calibration, and label archives:
 python scripts/run_tracking_sequence.py \
 	--kitti-root /path/to/Kitti_dataset_tracking \
 	--sequence 0000 \
+	--weights outputs/training/kitti_pedestrian_rgb_full/weights/best.pt \
 	--start 0 \
 	--limit 20 \
 	--output outputs/tracking-baseline
 ```
 
-This writes annotated frames and a `predictions.txt` file to
+Generate camera-aligned, colorized LiDAR depth images for the depth-detector
+experiment:
+
+```bash
+python scripts/generate_depth_images.py \
+	--kitti-root /path/to/Kitti_dataset_tracking \
+	--sequence 0017 \
+	--start 0 \
+	--limit 20 \
+	--output outputs/depth-images
+```
+
+Each image retains the nearest valid LiDAR depth at a camera pixel and leaves
+pixels with no projected LiDAR point black.
+
+This writes annotated frames, a `predictions.txt` tracking file, and a
+`fused_detections.json` file to
 `outputs/tracking-baseline/0000/`. Evaluate exactly the same frame interval:
 
 ```bash
@@ -264,6 +281,11 @@ they are not already present. The script processes camera image `image_2`,
 projects the matching Velodyne cloud, estimates depth for each detected
 person, tracks detections with ByteTrack, and writes annotated images to
 `outputs/`.
+
+`fused_detections.json` contains a metric range in meters, camera-frame 3D
+position, and the number of retained LiDAR points for every 2D detection.
+The range is estimated from raw Velodyne points after calibration projection;
+it is not derived from the rendered depth images.
 
 To run only the geometry tests without the detector, NumPy and PyTest are
 enough. To run the complete pipeline, OpenCV, PyTorch, and Ultralytics are

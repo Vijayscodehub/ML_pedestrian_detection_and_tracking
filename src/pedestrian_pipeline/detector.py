@@ -13,6 +13,8 @@ class Detection:
     track_id: int | None = None
     depth: float | None = None
     position: np.ndarray | None = None
+    range_m: float | None = None
+    lidar_point_count: int = 0
 
 
 class YoloByteTrack:
