@@ -20,19 +20,20 @@ class Detection:
 class YoloByteTrack:
     """YOLO person detection with Ultralytics' built-in ByteTrack tracker."""
 
-    def __init__(self, weights: str = "yolo11n.pt", confidence: float = 0.25) -> None:
+    def __init__(self, weights: str = "yolo11n.pt", confidence: float = 0.10, tracker: str = "bytetrack.yaml") -> None:
         try:
             from ultralytics import YOLO
         except ImportError as error:
             raise RuntimeError("Install requirements.txt before using YOLO detection") from error
         self.model = YOLO(weights)
         self.confidence = confidence
+        self.tracker = tracker
 
     def track(self, image: np.ndarray) -> list[Detection]:
         results = self.model.track(
             image,
             persist=True,
-            tracker="bytetrack.yaml",
+            tracker=self.tracker,
             classes=[0],
             conf=self.confidence,
             verbose=False,

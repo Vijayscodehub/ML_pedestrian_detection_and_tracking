@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Iterable
 
@@ -27,6 +28,41 @@ class TrackingMetrics:
     id_true_positives: int
     mota: float
     idf1: float
+
+
+@dataclass(frozen=True)
+class DistanceErrorMetrics:
+    count: int
+    mean_absolute_depth_error_m: float | None
+    median_absolute_depth_error_m: float | None
+    p90_absolute_depth_error_m: float | None
+    depth_bias_m: float | None
+    mean_absolute_range_error_m: float | None
+    median_absolute_range_error_m: float | None
+    p90_absolute_range_error_m: float | None
+    range_bias_m: float | None
+    mean_position_error_m: float | None
+    median_position_error_m: float | None
+
+
+@dataclass(frozen=True)
+class DistanceEvaluationMetrics:
+    matched_detections: int
+    matched_with_lidar: int
+    lidar_coverage: float
+    overall: DistanceErrorMetrics
+    by_distance_band: dict[str, DistanceErrorMetrics]
+    by_point_count: dict[str, DistanceErrorMetrics]
+
+
+@dataclass(frozen=True)
+class DistanceObservation:
+    frame_id: int
+    box: np.ndarray
+    position: np.ndarray | None
+    depth: float | None
+    range_m: float | None
+    lidar_point_count: int
 
 
 def write_tracking_predictions(path: str | Path, observations: Iterable[TrackObservation]) -> None:
@@ -94,6 +130,96 @@ def evaluate_pedestrian_tracking(
     )
 
 
+def evaluate_lidar_distance(
+    labels_path: str | Path,
+    fused_detections_path: str | Path,
+    iou_threshold: float = 0.5,
+    start_frame: int = 0,
+    end_frame: int | None = None,
+) -> DistanceEvaluationMetrics:
+    """Compare fused LiDAR positions with KITTI camera-frame pedestrian labels."""
+    if end_frame is not None and end_frame <= start_frame:
+        raise ValueError("end_frame must be greater than start_frame")
+    ground_truth = _filter_frames(_read_kitti_pedestrian_positions(Path(labels_path)), start_frame, end_frame)
+    predictions = _filter_frames(_read_fused_detections(Path(fused_detections_path)), start_frame, end_frame)
+    matched_detections, samples = _matched_lidar_samples(ground_truth, predictions, iou_threshold)
+    return _distance_evaluation_metrics(matched_detections, samples)
+
+
+def evaluate_lidar_distance_set(
+    evaluation_files: Iterable[tuple[str | Path, str | Path]],
+    iou_threshold: float = 0.5,
+) -> DistanceEvaluationMetrics:
+    """Evaluate LiDAR distance estimates from multiple complete sequences."""
+    samples: list[tuple[np.ndarray, np.ndarray, int]] = []
+    matched_detections = 0
+    for labels_path, fused_detections_path in evaluation_files:
+        ground_truth = _read_kitti_pedestrian_positions(Path(labels_path))
+        predictions = _read_fused_detections(Path(fused_detections_path))
+        matched_count, matched_samples = _matched_lidar_samples(ground_truth, predictions, iou_threshold)
+        matched_detections += matched_count
+        samples.extend(matched_samples)
+    return _distance_evaluation_metrics(matched_detections, samples)
+
+
+def _matched_lidar_samples(
+    ground_truth: dict[int, list[DistanceObservation]],
+    predictions: dict[int, list[DistanceObservation]],
+    iou_threshold: float,
+) -> tuple[int, list[tuple[np.ndarray, np.ndarray, int]]]:
+    samples: list[tuple[np.ndarray, np.ndarray, int]] = []
+    matched_detections = 0
+
+    for frame_id in sorted(set(ground_truth) | set(predictions)):
+        frame_ground_truth = ground_truth.get(frame_id, [])
+        frame_predictions = predictions.get(frame_id, [])
+        for ground_truth_index, prediction_index in _match_frame(
+            frame_ground_truth, frame_predictions, iou_threshold
+        ):
+            matched_detections += 1
+            prediction = frame_predictions[prediction_index]
+            if prediction.position is not None:
+                samples.append(
+                    (frame_ground_truth[ground_truth_index].position, prediction.position, prediction.lidar_point_count)
+                )
+    return matched_detections, samples
+
+
+def _distance_evaluation_metrics(
+    matched_detections: int, samples: list[tuple[np.ndarray, np.ndarray, int]]
+) -> DistanceEvaluationMetrics:
+    overall = _distance_error_metrics(samples)
+    by_distance_band = {
+        label: _distance_error_metrics(
+            [sample for sample in samples if lower <= np.linalg.norm(sample[0]) < upper]
+        )
+        for label, lower, upper in (
+            ("0-10 m", 0.0, 10.0),
+            ("10-20 m", 10.0, 20.0),
+            ("20-30 m", 20.0, 30.0),
+            ("30+ m", 30.0, float("inf")),
+        )
+    }
+    by_point_count = {
+        label: _distance_error_metrics(
+            [sample for sample in samples if lower <= sample[2] <= upper]
+        )
+        for label, lower, upper in (
+            ("1-4 points", 1, 4),
+            ("5-19 points", 5, 19),
+            ("20+ points", 20, float("inf")),
+        )
+    }
+    return DistanceEvaluationMetrics(
+        matched_detections=matched_detections,
+        matched_with_lidar=len(samples),
+        lidar_coverage=0.0 if not matched_detections else len(samples) / matched_detections,
+        overall=overall,
+        by_distance_band=by_distance_band,
+        by_point_count=by_point_count,
+    )
+
+
 def _read_kitti_pedestrians(path: Path) -> dict[int, list[TrackObservation]]:
     observations: dict[int, list[TrackObservation]] = defaultdict(list)
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -102,6 +228,54 @@ def _read_kitti_pedestrians(path: Path) -> dict[int, list[TrackObservation]]:
             continue
         observations[int(fields[0])].append(
             TrackObservation(int(fields[0]), int(fields[1]), np.array(fields[6:10], dtype=float))
+        )
+    return observations
+
+
+def _read_kitti_pedestrian_positions(path: Path) -> dict[int, list[DistanceObservation]]:
+    observations: dict[int, list[DistanceObservation]] = defaultdict(list)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        fields = line.split()
+        if len(fields) < 17 or fields[2] != "Pedestrian":
+            continue
+        frame_id = int(fields[0])
+        observations[frame_id].append(
+            DistanceObservation(
+                frame_id=frame_id,
+                box=np.array(fields[6:10], dtype=float),
+                position=np.array(fields[13:16], dtype=float),
+                depth=float(fields[15]),
+                range_m=float(np.linalg.norm(np.array(fields[13:16], dtype=float))),
+                lidar_point_count=0,
+            )
+        )
+    return observations
+
+
+def _read_fused_detections(path: Path) -> dict[int, list[DistanceObservation]]:
+    records = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(records, list):
+        raise ValueError("Fused detections must be a JSON list")
+    observations: dict[int, list[DistanceObservation]] = defaultdict(list)
+    for record in records:
+        try:
+            frame_id = int(record["frame_id"])
+            position_values = record["camera_position_m"]
+            position = None if position_values is None else np.asarray(position_values, dtype=float)
+            box = np.asarray(record["box_xyxy"], dtype=float)
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"Invalid fused detection record: {record}") from error
+        if box.shape != (4,) or position is not None and position.shape != (3,):
+            raise ValueError(f"Invalid fused detection geometry: {record}")
+        observations[frame_id].append(
+            DistanceObservation(
+                frame_id=frame_id,
+                box=box,
+                position=position,
+                depth=None if record.get("depth_m") is None else float(record["depth_m"]),
+                range_m=None if record.get("range_m") is None else float(record["range_m"]),
+                lidar_point_count=int(record.get("lidar_point_count", 0)),
+            )
         )
     return observations
 
@@ -171,3 +345,26 @@ def _global_identity_matches(associations: dict[tuple[int, int], int]) -> int:
         counts[ground_truth_ids.index(ground_truth_id), prediction_ids.index(prediction_id)] = count
     _, assignment, _ = lap.lapjv(counts.max() - counts, extend_cost=True)
     return int(sum(counts[index, prediction_index] for index, prediction_index in enumerate(assignment) if prediction_index >= 0))
+
+
+def _distance_error_metrics(samples: list[tuple[np.ndarray, np.ndarray, int]]) -> DistanceErrorMetrics:
+    if not samples:
+        return DistanceErrorMetrics(0, None, None, None, None, None, None, None, None, None, None)
+    ground_truth = np.array([sample[0] for sample in samples])
+    predicted = np.array([sample[1] for sample in samples])
+    depth_errors = predicted[:, 2] - ground_truth[:, 2]
+    range_errors = np.linalg.norm(predicted, axis=1) - np.linalg.norm(ground_truth, axis=1)
+    position_errors = np.linalg.norm(predicted - ground_truth, axis=1)
+    return DistanceErrorMetrics(
+        count=len(samples),
+        mean_absolute_depth_error_m=float(np.mean(np.abs(depth_errors))),
+        median_absolute_depth_error_m=float(np.median(np.abs(depth_errors))),
+        p90_absolute_depth_error_m=float(np.quantile(np.abs(depth_errors), 0.9)),
+        depth_bias_m=float(np.mean(depth_errors)),
+        mean_absolute_range_error_m=float(np.mean(np.abs(range_errors))),
+        median_absolute_range_error_m=float(np.median(np.abs(range_errors))),
+        p90_absolute_range_error_m=float(np.quantile(np.abs(range_errors), 0.9)),
+        range_bias_m=float(np.mean(range_errors)),
+        mean_position_error_m=float(np.mean(position_errors)),
+        median_position_error_m=float(np.median(position_errors)),
+    )

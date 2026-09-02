@@ -24,14 +24,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--output", default="outputs/tracking")
-    parser.add_argument("--confidence", type=float, default=0.25)
+    parser.add_argument("--confidence", type=float, default=0.10)
+    parser.add_argument("--tracker", default="bytetrack.yaml", help="Ultralytics tracker YAML configuration")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
     dataset = KittiTrackingSequence(args.kitti_root, args.sequence)
-    detector = YoloByteTrack(args.weights, args.confidence)
+    detector = YoloByteTrack(args.weights, args.confidence, args.tracker)
     output_dir = Path(args.output) / dataset.sequence
     output_dir.mkdir(parents=True, exist_ok=True)
     end = min(len(dataset), args.start + args.limit)

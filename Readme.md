@@ -240,6 +240,7 @@ python scripts/run_tracking_sequence.py \
 	--weights outputs/training/kitti_pedestrian_rgb_full/weights/best.pt \
 	--start 0 \
 	--limit 20 \
+	--confidence 0.10 \
 	--output outputs/tracking-baseline
 ```
 
