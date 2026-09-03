@@ -143,6 +143,41 @@ Local generated outputs:
 - `outputs/tracking-rgb-baseline-fixed-settings/0000/`
 - `outputs/tracking-rgb-finetune-fixed-settings/0000/`
 
+## Fine-Tuned Detector Tracking Validation
+
+The fine-tuned RGB checkpoint was evaluated across the validation sequences
+0015-0017 with confidence 0.10, default ByteTrack settings, and the production
+robust-median LiDAR association. The existing selected baseline predictions
+were re-evaluated with the same tracking metric script.
+
+| Sequence | Baseline MOTA | Fine-tuned MOTA | Baseline IDF1 | Fine-tuned IDF1 |
+| --- | ---: | ---: | ---: | ---: |
+| 0015 | 0.0957 | 0.0319 | 0.1937 | 0.1556 |
+| 0016 | 0.3439 | 0.3192 | 0.3801 | 0.2832 |
+| 0017 | 0.1726 | 0.3235 | 0.3976 | 0.5019 |
+| Aggregate MOTA | 0.2539 | 0.2595 | - | - |
+
+| Sequence | Model | False negatives | False positives | ID switches | MOTA | IDF1 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0015 | Baseline | 602 | 48 | 30 | 0.0957 | 0.1937 |
+| 0015 | Fine-tuned | 618 | 78 | 32 | 0.0319 | 0.1556 |
+| 0016 | Baseline | 928 | 289 | 113 | 0.3439 | 0.3801 |
+| 0016 | Fine-tuned | 935 | 292 | 153 | 0.3192 | 0.2832 |
+| 0017 | Baseline | 521 | 114 | 12 | 0.1726 | 0.3976 |
+| 0017 | Fine-tuned | 384 | 119 | 26 | 0.3235 | 0.5019 |
+
+The fine-tuned detector reduced aggregate false negatives by 114 and produced
+152 more ByteTrack-confirmed boxes, but false positives increased by 38 and ID
+switches by 56. The small aggregate MOTA gain was not consistent across
+sequences, so the next experiment should tune ByteTrack on validation data
+before any final held-out end-to-end run.
+
+Local generated fine-tuned outputs:
+
+- `outputs/tracking-rgb-finetune-full-validation/0015/`
+- `outputs/tracking-rgb-finetune-full-validation/0016/`
+- `outputs/tracking-rgb-finetune-full-validation/0017/`
+
 ## Tracking Evaluation
 
 The current tracker is ByteTrack using RGB detections; LiDAR records distance but does not yet influence track matching.
