@@ -20,6 +20,32 @@ Local validation reports (generated and intentionally ignored by Git):
 - `outputs/validation/kitti_pedestrian_rgb_best/results.txt`
 - `outputs/validation/kitti_pedestrian_depth_best/results.txt`
 
+## Held-Out RGB Detector Comparison
+
+Both checkpoints were evaluated on the labelled KITTI test split (sequences
+0018-0020; 2,235 images and 6,088 pedestrian instances) with image size 640
+and batch size 4.
+
+| Model | Precision | Recall | mAP@50 | mAP@50-95 |
+| --- | ---: | ---: | ---: | ---: |
+| Original RGB baseline | 0.524 | 0.398 | 0.406 | 0.134 |
+| Fine-tuned RGB detector | 0.552 | 0.446 | 0.474 | 0.169 |
+| Change | +0.028 | +0.048 | +0.069 | +0.035 |
+
+The fine-tuned RGB checkpoint improved recall by 4.8 percentage points while
+also increasing precision and both mAP measures. It should replace the
+baseline checkpoint for the next fixed-settings fusion and tracking run.
+
+Checkpoints evaluated:
+
+- `outputs/training/kitti_pedestrian_rgb_full/weights/best.pt`
+- `runs/detect/outputs/training/kitti_pedestrian_rgb_finetune_lr001/weights/best.pt`
+
+Local generated evaluation reports:
+
+- `runs/detect/runs/detect/outputs/evaluation/rgb_baseline_test/`
+- `runs/detect/runs/detect/outputs/evaluation/rgb_finetune_test/`
+
 ## RGB-LiDAR Fusion Run
 
 The trained RGB detector was run with synchronized raw Velodyne point clouds and sequence calibration on KITTI Tracking sequence 0015, frames 000000 through 000099.
@@ -94,6 +120,28 @@ selected tracking detector threshold. The sequence-level results are below.
 Lowering ByteTrack's track-initiation threshold as well produced 33 confirmed
 tracks but four ID switches on the 100-frame interval, reducing MOTA to 0.0445
 and IDF1 to 0.1012. The low-confidence ByteTrack profile is not selected.
+
+## Fixed-Settings Detector Integration Check
+
+The original and fine-tuned RGB checkpoints were each run through the same
+camera-LiDAR-ByteTrack pipeline on sequence 0000, frames 000000-000019. Both
+runs used confidence 0.10, default ByteTrack settings, and the production
+robust-median LiDAR association.
+
+| Model | Raw detector detections | ByteTrack-confirmed boxes | False negatives | False positives | ID switches | MOTA | IDF1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original RGB baseline | 4 | 4 | 2 | 0 | 0 | 0.6667 | 0.8000 |
+| Fine-tuned RGB detector | 11 | 4 | 2 | 0 | 0 | 0.6667 | 0.8000 |
+
+The fine-tuned detector supplied seven additional candidates, but ByteTrack
+did not assign them IDs, so the current tracker evaluation was unchanged.
+This is a controlled integration check on the historical baseline interval,
+not a final held-out tracking result.
+
+Local generated outputs:
+
+- `outputs/tracking-rgb-baseline-fixed-settings/0000/`
+- `outputs/tracking-rgb-finetune-fixed-settings/0000/`
 
 ## Tracking Evaluation
 
