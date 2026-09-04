@@ -172,11 +172,57 @@ switches by 56. The small aggregate MOTA gain was not consistent across
 sequences, so the next experiment should tune ByteTrack on validation data
 before any final held-out end-to-end run.
 
+### Focused ByteTrack Tuning Sweep
+
+Five conservative adjustments were tested only on sequence 0015 with the
+fine-tuned detector. The detection confidence remained 0.10, and LiDAR
+association remained the production robust-median method.
+
+| Tracker profile | False negatives | False positives | ID switches | MOTA | IDF1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default ByteTrack | 618 | 78 | 32 | 0.0319 | 0.1556 |
+| `match_thresh=0.70` | 627 | 55 | 39 | 0.0412 | 0.1674 |
+| `new_track_thresh=0.35` | 620 | 73 | 29 | 0.0399 | 0.1588 |
+| Both adjustments | 628 | 55 | 32 | 0.0492 | 0.1719 |
+| `track_buffer=60` | 618 | 78 | 32 | 0.0319 | 0.1556 |
+| `fuse_score=False` | 575 | 110 | 44 | 0.0306 | 0.1655 |
+
+The combined profile was the best fine-tuned trial, but it remains below the
+baseline on this sequence (MOTA 0.0957, IDF1 0.1937). Disabling score fusion
+also increased false positives and ID switches. No custom profile is selected;
+the project retains default ByteTrack settings with detection confidence 0.10.
+
 Local generated fine-tuned outputs:
 
 - `outputs/tracking-rgb-finetune-full-validation/0015/`
 - `outputs/tracking-rgb-finetune-full-validation/0016/`
 - `outputs/tracking-rgb-finetune-full-validation/0017/`
+
+## Final Held-Out End-to-End Evaluation
+
+The selected pipeline was run once on every held-out test frame: the
+fine-tuned RGB checkpoint, confidence 0.10, default ByteTrack, and the
+production robust-median LiDAR association. The test split contains 2,235
+frames across sequences 0018-0020. Only sequence 0019 has Pedestrian labels,
+so it is the only sequence that supports recall, IDF1, and MOTA measurement.
+
+| Sequence | Frames | Pedestrian labels | Raw detector candidates | ByteTrack-confirmed boxes |
+| --- | ---: | ---: | ---: | ---: |
+| 0018 | 339 | 0 | 10 | 0 |
+| 0019 | 1,059 | 6,088 | 3,779 | 3,471 |
+| 0020 | 837 | 0 | 39 | 0 |
+
+On the pedestrian-labelled held-out sequence 0019, the pipeline produced 3,471
+confirmed tracked boxes, 3,602 false negatives, 985 false positives, and 242
+ID switches. This gives MOTA 0.2068 and IDF1 0.3237. The two sequences without
+Pedestrian labels produced no ByteTrack-confirmed pedestrian tracks, despite a
+small number of raw detector candidates.
+
+Local generated final outputs:
+
+- `outputs/final-tracking-rgb-finetuned/0018/`
+- `outputs/final-tracking-rgb-finetuned/0019/`
+- `outputs/final-tracking-rgb-finetuned/0020/`
 
 ## Tracking Evaluation
 
