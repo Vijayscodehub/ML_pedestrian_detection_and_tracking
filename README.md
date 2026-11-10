@@ -74,8 +74,10 @@ The project compares two ways of using LiDAR:
 - **Robust per-box depth**: a median and MAD outlier filter over the in-box LiDAR points. Missing depth is represented as `None`, never as `0`.
 - **Fine-tuned single-class YOLO11n** trained on KITTI Tracking, with a strict **sequence-level** train/val/test split to avoid temporal leakage.
 - **LiDAR-depth image generator** (nearest point per pixel, turbo colormap) for an early-fusion detector baseline.
-- **Every RGB detection got a LiDAR range: 63 of 63** (8.4 m – 30.3 m, median 14.6 m).
-- **Lightweight MOT evaluator** (IoU matching, MOTA, IDF1, ID switches) and a unit-tested geometry, dataset and evaluation core.
+- **Accurate LiDAR range:** across 1,412 matched validation pedestrians, the median range error is **0.125 m** (90th percentile 0.67 m), and every matched detection got a LiDAR range.
+- **Fine-tuned detector beats the baseline on the held-out test set:** mAP@50 rose from 0.406 to **0.474**, and recall improved by 4.8 points.
+- **End-to-end held-out result:** MOTA **0.207**, IDF1 **0.324** on test sequence 0019 (6,088 pedestrian labels).
+- **Lightweight MOT and distance evaluators** (IoU matching, MOTA, IDF1, ID switches, range and 3D error) and a unit-tested geometry, dataset and evaluation core.
 
 ---
 
@@ -124,7 +126,17 @@ rasterize the projected point cloud into a sparse, camera-aligned depth image. A
   <img src="docs/assets/map50_per_epoch.svg" alt="Validation mAP@50 per epoch for RGB and depth detectors" width="49%"/>
 </p>
 
-**Takeaway:** the two detectors reach almost the same precision. The RGB detector finds far more pedestrians: recall is **+13.6 pp** and mAP@50 is **+8.5 pp** higher. Sparse LiDAR depth alone is a weaker detector input. It still works as an independent baseline, and it supports early RGB-D fusion (see [Roadmap](#roadmap--future-work)).
+#### Held-out test set (sequences 0018–0020, 2,235 images, 6,088 pedestrians)
+
+The RGB detector was fine-tuned further (`kitti_pedestrian_rgb_finetune_lr001`) and compared with the original RGB checkpoint on the untouched test split:
+
+| Model | Precision | Recall | mAP@50 | mAP@50-95 |
+| --- | ---: | ---: | ---: | ---: |
+| Original RGB baseline | 0.524 | 0.398 | 0.406 | 0.134 |
+| **Fine-tuned RGB detector** | **0.552** | **0.446** | **0.474** | **0.169** |
+| Change | +0.028 | +0.048 | +0.069 | +0.035 |
+
+**Takeaway:** the RGB and depth detectors reach almost the same precision. The RGB detector finds far more pedestrians: recall is **+13.6 pp** and mAP@50 is **+8.5 pp** higher. Sparse LiDAR depth alone is a weaker detector input. It still works as an independent baseline, and it supports early RGB-D fusion (see [Roadmap](#roadmap--future-work)).
 
 <details>
 <summary><b>Precision–recall curves, confusion matrices and training curves</b></summary>
@@ -165,6 +177,29 @@ The fine-tuned RGB detector ran on KITTI Tracking **sequence 0015, frames 0–99
   <img src="docs/assets/fusion_range_histogram.svg" alt="Histogram of LiDAR ranges of fused detections" width="70%"/>
 </p>
 
+#### LiDAR distance accuracy (validation sequences 0015–0017)
+
+The predicted LiDAR positions were compared with KITTI's labelled camera-frame pedestrian positions, using detections that matched a label at IoU ≥ 0.5:
+
+| Metric | Result |
+| --- | ---: |
+| Matched pedestrian detections | 1,412 |
+| …with a LiDAR estimate | 1,412 (100 %) |
+| **Median absolute range error** | **0.125 m** |
+| Mean absolute range error | 0.328 m |
+| 90th-percentile range error | 0.674 m |
+| Range bias | −0.152 m (slight underestimate) |
+| Median 3D position error | 0.842 m |
+
+Accuracy is best at 20–30 m (median error 0.059 m) and worst below 10 m (0.196 m), where a box covers more background points.
+Two alternative association methods were tested and did not beat the robust median, so it remains the chosen method:
+
+| Association method | Median abs. range error | 90th-pct. range error |
+| --- | ---: | ---: |
+| **Robust median (selected)** | **0.125 m** | **0.674 m** |
+| 10th-percentile depth cluster | 0.169 m | 0.970 m |
+| 25th-percentile depth cluster | 0.161 m | 0.793 m |
+
 Each entry in `fused_detections.json` looks like this:
 
 ```json
@@ -182,13 +217,34 @@ Each entry in `fused_detections.json` looks like this:
 
 ### 3. Multi-object tracking
 
-The tracker is ByteTrack on RGB detections. *LiDAR is recorded per track but does not yet influence association.* The evaluation covers sequence 0015, frames 0–99, with IoU ≥ 0.5.
+The tracker is ByteTrack on RGB detections, scored with IoU ≥ 0.5. *LiDAR is recorded per track but does not yet influence association.*
 
-| GT boxes | Tracked boxes | FN | FP | ID switches | **MOTA** | **IDF1** |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 382 | 29 | 357 | 4 | **0** | 0.055 | 0.117 |
+#### Final held-out result
 
-Tracking is **detector-limited**. Identities are stable (0 ID switches) and false positives are rare, but most labelled pedestrians are small, distant or occluded, and the detector misses them. The evaluator also only scores ByteTrack-*confirmed* tracks. Improving recall is the main lever (see [Roadmap](#roadmap--future-work)).
+The final pipeline uses the fine-tuned RGB detector, detection confidence **0.10**, default ByteTrack and robust-median LiDAR association. It was run **once** on all 2,235 test frames. Only sequence 0019 contains pedestrian labels:
+
+| Sequence | Frames | GT pedestrians | Tracked boxes | FN | FP | ID switches | **MOTA** | **IDF1** |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0019 | 1,059 | 6,088 | 3,471 | 3,602 | 985 | 242 | **0.207** | **0.324** |
+
+On the two test sequences with no pedestrians (0018, 0020), the pipeline confirmed **no** false pedestrian tracks.
+
+#### Validation (sequences 0015–0017, used for model selection)
+
+| Sequence | Baseline MOTA | Fine-tuned MOTA | Baseline IDF1 | Fine-tuned IDF1 |
+| --- | ---: | ---: | ---: | ---: |
+| 0015 | 0.096 | 0.032 | 0.194 | 0.156 |
+| 0016 | 0.344 | 0.319 | 0.380 | 0.283 |
+| 0017 | 0.173 | **0.324** | 0.398 | **0.502** |
+| **Aggregate MOTA** | 0.254 | **0.260** | – | – |
+
+How the settings were chosen:
+
+- **Detection threshold:** lowering the confidence from 0.25 to 0.10 raised aggregate validation MOTA from 0.249 to 0.254, so 0.10 was selected.
+- **Detector:** the fine-tuned detector reduced misses (114 fewer false negatives), but it added more false positives and ID switches. The net gain was small and varied between sequences.
+- **Tracker:** a ByteTrack tuning sweep on sequence 0015 (the [configs/](configs/) profiles: `match_thresh`, `new_track_thresh`, `track_buffer`, `fuse_score`) found no profile that beat the default, so default ByteTrack was kept.
+
+Tracking is **detector-limited**. Most errors are missed pedestrians that are small, distant or occluded. Improving recall, and using LiDAR inside association, are the main next steps (see [Roadmap](#roadmap--future-work)).
 
 ### Qualitative results
 
@@ -265,14 +321,18 @@ pedestrian_detection/
 │   ├── detector.py        # YOLO + Ultralytics ByteTrack wrapper
 │   ├── fusion.py          # In-box LiDAR association, MAD outlier rejection, 3D position
 │   ├── training.py        # KITTI Tracking → YOLO dataset conversion (RGB / depth)
-│   ├── evaluation.py      # Prediction writer, IoU matching, MOTA / IDF1 / IDSW
+│   ├── evaluation.py      # MOTA / IDF1 / IDSW and LiDAR range / 3D-position error
 │   └── visualization.py   # Draw boxes, IDs, range and projected points
 ├── scripts/
-│   ├── prepare_yolo_dataset.py   # Build RGB or depth YOLO datasets
-│   ├── generate_depth_images.py  # Export camera-aligned LiDAR depth images
-│   ├── run_pipeline.py           # Detection + fusion on KITTI Object frames
-│   ├── run_tracking_sequence.py  # Detection + fusion + tracking on a Tracking sequence
-│   └── evaluate_tracking.py      # MOTA / IDF1 against KITTI labels
+│   ├── prepare_yolo_dataset.py         # Build RGB or depth YOLO datasets
+│   ├── generate_depth_images.py        # Export camera-aligned LiDAR depth images
+│   ├── run_pipeline.py                 # Detection + fusion on KITTI Object frames
+│   ├── run_tracking_sequence.py        # Detection + fusion + tracking on a Tracking sequence
+│   ├── evaluate_tracking.py            # MOTA / IDF1 against KITTI labels
+│   ├── evaluate_fusion_distance.py     # LiDAR range accuracy for one sequence
+│   ├── evaluate_fusion_distance_set.py # LiDAR range accuracy across sequences
+│   └── analyze_lidar_association.py    # Compare LiDAR association methods
+├── configs/               # ByteTrack tuning profiles used in the tracker sweep
 ├── tests/                 # pytest suite: geometry, loaders, dataset prep, evaluation
 ├── docs/assets/           # Figures used in this README
 ├── outputs/training/kitti_pedestrian/weights/   # Stage 1 fine-tuned checkpoints (best.pt, last.pt)
@@ -346,11 +406,13 @@ python scripts/run_tracking_sequence.py \
     --kitti-root /path/to/Kitti_dataset_tracking \
     --sequence 0015 \
     --weights outputs/training/kitti_pedestrian_rgb_full/weights/best.pt \
-    --start 0 --limit 100 --confidence 0.25 \
+    --start 0 --limit 100 --confidence 0.10 \
+    --tracker bytetrack.yaml \
     --output outputs/fused-rgb-lidar
 ```
 
 This writes annotated frames, `fused_detections.json` and `predictions.txt` to `outputs/fused-rgb-lidar/0015/`.
+To try one of the tuned tracker profiles, pass for example `--tracker configs/bytetrack_match_070.yaml`.
 
 ### 5. Evaluate tracking (on the same frame interval)
 
@@ -362,7 +424,26 @@ python scripts/evaluate_tracking.py \
     --start 0 --limit 100
 ```
 
-### 6. Export LiDAR depth images
+### 6. Evaluate LiDAR distance accuracy
+
+```bash
+# one sequence
+python scripts/evaluate_fusion_distance.py --kitti-root /path/to/Kitti_dataset_tracking \
+    --sequence 0015 --fused-detections outputs/fused-rgb-lidar/0015/fused_detections.json \
+    --output outputs/fused-rgb-lidar/0015/distance_evaluation.json
+
+# several sequences (one sub-folder per sequence under --fused-root)
+python scripts/evaluate_fusion_distance_set.py --kitti-root /path/to/Kitti_dataset_tracking \
+    --fused-root outputs/fused-rgb-lidar-validation --sequences 0015 0016 0017 \
+    --output outputs/fused-rgb-lidar-validation/distance_evaluation.json
+
+# compare alternative LiDAR association methods
+python scripts/analyze_lidar_association.py --kitti-root /path/to/Kitti_dataset_tracking \
+    --fused-root outputs/fused-rgb-lidar-validation --sequences 0015 0016 0017 \
+    --output outputs/fused-rgb-lidar-validation/association_analysis.json
+```
+
+### 7. Export LiDAR depth images
 
 ```bash
 python scripts/generate_depth_images.py --kitti-root /path/to/Kitti_dataset_tracking \
@@ -385,6 +466,7 @@ python scripts/run_pipeline.py --kitti-root /path/to/data/kitti --split training
 | `kitti_pedestrian/weights/best.pt` (Stage 1) | RGB | 0.564\* | 5.2 MB | committed in this repo under `outputs/training/` |
 | `kitti_pedestrian_rgb_full/weights/best.pt` | RGB | 0.509 | 5.2 MB | [GitHub Releases](https://github.com/Vijayscodehub/ML_pedestrian_detection_and_tracking/releases) |
 | `kitti_pedestrian_depth_full/weights/best.pt` | LiDAR depth | 0.424 | 5.2 MB | [GitHub Releases](https://github.com/Vijayscodehub/ML_pedestrian_detection_and_tracking/releases) |
+| `kitti_pedestrian_rgb_finetune_lr001/weights/best.pt` (**final detector**) | RGB | 0.474 (test) | ~5.2 MB | [GitHub Releases](https://github.com/Vijayscodehub/ML_pedestrian_detection_and_tracking/releases) |
 
 <sub>\* Measured on the earlier Stage 1 validation split, so not directly comparable.</sub>
 
@@ -448,7 +530,11 @@ filters, no DontCare suppression and no HOTA.
 | LiDAR depth / 3D position for every detection with points | ✅ |
 | Persistent track IDs across frames (ByteTrack) | ✅ |
 | RGB vs depth detector comparison | ✅ |
-| Tracking comparison: camera-only vs LiDAR-aware association | 🟡 In progress |
+| Held-out test evaluation of the detector | ✅ |
+| LiDAR range / 3D-position accuracy against KITTI labels | ✅ |
+| Detection-threshold selection and ByteTrack tuning sweep | ✅ |
+| Final held-out end-to-end tracking evaluation | ✅ |
+| Tracking comparison: camera-only vs LiDAR-aware association | ⬜ Planned |
 | Official KITTI tracking metrics (HOTA, difficulty filters) | ⬜ Planned |
 
 ---
@@ -460,7 +546,7 @@ filters, no DontCare suppression and no HOTA.
 - [ ] **Early RGB-D fusion.** Feed a 4-channel RGB+depth tensor, or a dual-stream backbone, instead of depth-only images.
 - [ ] **Appearance re-identification.** Try Deep SORT / BoT-SORT to reduce fragmentation under occlusion.
 - [ ] **Official evaluation.** Use the KITTI difficulty levels, DontCare regions and HOTA (TrackEval) on the held-out test sequences 0018–0020.
-- [ ] **Localization accuracy.** Measure range and 3D-position error against the KITTI 3D labels (`location`) for matched pedestrians.
+- [ ] **Better 3D position.** Range error is already low (0.125 m median), but the median 3D-position error is 0.84 m. Estimate the pedestrian's centre, not the nearest surface, and correct the −0.15 m range bias.
 - [ ] **Low-confidence second stage.** Use LiDAR evidence to recover low-score detections (ByteTrack-style).
 - [ ] **Reproducibility.** Add config files for the experiments and a demo GIF/video.
 
