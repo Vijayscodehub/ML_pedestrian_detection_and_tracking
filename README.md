@@ -1,6 +1,6 @@
 <div align="center">
 
-# Camera–LiDAR Pedestrian Detection & Tracking
+# Camera–LiDAR Pedestrian Detection, Depth estimation & Tracking
 
 **Pedestrian detection, LiDAR-based 3D localization and multi-object tracking on KITTI, in plain Python (no ROS)**
 
